@@ -10,6 +10,8 @@
 *.crt
 config.local.*
 secrets.*
+cloud-backup/rclone.conf
+cloud-backup/rclone
 
 # --- Go ---
 # Binarios compilados
