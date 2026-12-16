@@ -10,6 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const SELECT_ENTRIES = `
+		SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
+		FROM diary_entries AS d
+		LEFT JOIN attachments AS a ON d.id = a.entry_id`
+
 type Querier interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -57,57 +62,36 @@ func (db *DiaryRepository) GetByDate(ctx context.Context, date domain.Date, igno
 	args := []any{}
 
 	if ignoreYear {
-		query = `	SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
-				FROM diary_entries AS d 
-				LEFT JOIN attachments AS a ON d.id = a.entry_id 
+		query = SELECT_ENTRIES + `
 				WHERE EXTRACT(DAY FROM d.date) = $1
 				AND EXTRACT(MONTH FROM d.date) = $2
 				GROUP BY d.id, d.date, d.text
 				ORDER BY d.date DESC, d.id DESC`
 		args = []any{date.Day, date.Month}
 	} else {
-		query = `	SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
-				FROM diary_entries AS d 
-				LEFT JOIN attachments AS a ON d.id = a.entry_id 
+		query = SELECT_ENTRIES + `
 				WHERE d.date = $1
 				GROUP BY d.id, d.date, d.text
 				ORDER BY d.date DESC, d.id DESC`
 		args = []any{date}
 	}
 
-	rows, err := db.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("querying diary entries: %w", err)
-	}
-
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[diary.Entry])
-	if err != nil {
-		return nil, fmt.Errorf("parsing rows to struct: %w", err)
-	}
-
-	return entries, nil
+	return db.queryEntries(ctx, query, args...)
 }
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (db *DiaryRepository) Search(ctx context.Context, text string, limit int, offset int) ([]diary.Entry, bool, error) {
-	query := `	SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
-				FROM diary_entries AS d 
-				LEFT JOIN attachments AS a ON d.id = a.entry_id 
+	query := SELECT_ENTRIES + `
 				WHERE d.text ILIKE $1
 				GROUP BY d.id, d.date, d.text
 				ORDER BY COALESCE(d.date, d.created_at::date) DESC, d.id DESC
 				LIMIT $2 OFFSET $3
 			`
 
-	rows, err := db.pool.Query(ctx, query, "%"+likeEscaper.Replace(text)+"%", limit+1, offset)
+	entries, err := db.queryEntries(ctx, query, "%"+likeEscaper.Replace(text)+"%", limit+1, offset)
 	if err != nil {
-		return nil, false, fmt.Errorf("querying diary entries: %w", err)
-	}
-
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[diary.Entry])
-	if err != nil {
-		return nil, false, fmt.Errorf("parsing rows to struct: %w", err)
+		return nil, false, err
 	}
 
 	hasMore := len(entries) > limit
@@ -229,22 +213,15 @@ func (db *DiaryRepository) AllAttachments(ctx context.Context, limit int, offset
 }
 
 func (db *DiaryRepository) GetAtemporal(ctx context.Context, limit int, offset int) ([]diary.Entry, bool, error) {
-	query := `	SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
-				FROM diary_entries AS d 
-				LEFT JOIN attachments AS a ON d.id = a.entry_id 
+	query := SELECT_ENTRIES + `
 				WHERE d.date IS NULL
 				GROUP BY d.id, d.date, d.text
 				ORDER BY d.created_at DESC, d.id DESC
 				LIMIT $1 OFFSET $2`
 
-	rows, err := db.pool.Query(ctx, query, limit+1, offset)
+	entries, err := db.queryEntries(ctx, query, limit+1, offset)
 	if err != nil {
-		return nil, false, fmt.Errorf("querying diary entries: %w", err)
-	}
-
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[diary.Entry])
-	if err != nil {
-		return nil, false, fmt.Errorf("parsing rows to struct: %w", err)
+		return nil, false, err
 	}
 
 	hasMore := len(entries) > limit
@@ -256,27 +233,34 @@ func (db *DiaryRepository) GetAtemporal(ctx context.Context, limit int, offset i
 }
 
 func (db *DiaryRepository) GetById(ctx context.Context, id int) (diary.Entry, error) {
-	query := `	SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
-				FROM diary_entries AS d 
-				LEFT JOIN attachments AS a ON d.id = a.entry_id 
+	query := SELECT_ENTRIES + `
 				WHERE d.id = $1
 				GROUP BY d.id, d.date, d.text`
 
-	rows, err := db.pool.Query(ctx, query, id)
+	entries, err := db.queryEntries(ctx, query, id)
 	if err != nil {
-		return diary.Entry{}, fmt.Errorf("querying diary entries: %w", err)
+		return diary.Entry{}, err
 	}
 
-	entry, err := pgx.CollectRows(rows, pgx.RowToStructByName[diary.Entry])
-	if err != nil {
-		return diary.Entry{}, fmt.Errorf("parsing rows to struct: %w", err)
-	}
-
-	if len(entry) == 0 {
+	if len(entries) == 0 {
 		return diary.Entry{}, domain.ErrNotFound
 	}
 
-	return entry[0], nil
+	return entries[0], nil
+}
+
+func (db *DiaryRepository) queryEntries(ctx context.Context, query string, args ...any) ([]diary.Entry, error) {
+	rows, err := db.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying diary entries: %w", err)
+	}
+
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByName[diary.Entry])
+	if err != nil {
+		return nil, fmt.Errorf("parsing rows to struct: %w", err)
+	}
+
+	return entries, nil
 }
 
 func insertAttachments(ctx context.Context, tx pgx.Tx, id int, attachments []string) error {
