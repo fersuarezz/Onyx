@@ -31,7 +31,11 @@ const state = {
   draft: "",
   pendingFiles: [],
   editingId: null,
+  editingMode: "text", // "text" | "photos"
+  photosToAdd: [],
+  photosToRemove: [],
   busy: false,
+  saving: false, // evita envíos duplicados por doble toque
 };
 
 // ---------------------------------------------------------------- utilidades
@@ -165,7 +169,13 @@ async function refresh() {
 
 // ---------------------------------------------------------------- mutaciones
 
+function findEntry(id) {
+  const list = state.section === "notas" ? state.notes : state.entries;
+  return list.find((e) => e.id === id);
+}
+
 async function createEntry() {
+  if (state.saving) return;
   const text = state.draft.trim();
   if (!text && state.pendingFiles.length === 0) return;
 
@@ -175,6 +185,7 @@ async function createEntry() {
   if (state.section === "diario") fd.append("date", state.date);
   for (const f of state.pendingFiles) fd.append("files", f, f.name);
 
+  state.saving = true;
   try {
     await api("/", { method: "POST", body: fd });
     state.draft = "";
@@ -183,12 +194,15 @@ async function createEntry() {
     toast("Guardado");
   } catch (err) {
     toast(err.message, true);
+  } finally {
+    state.saving = false;
   }
 }
 
-async function saveEdit(id, text) {
+async function saveEdit(id, text, date) {
   const fd = new FormData();
   fd.append("text", text);
+  if (date) fd.append("date", date);
   try {
     await api(`/${id}`, { method: "PUT", body: fd });
     state.editingId = null;
@@ -196,6 +210,37 @@ async function saveEdit(id, text) {
     toast("Actualizado");
   } catch (err) {
     toast(err.message, true);
+  }
+}
+
+async function savePhotos(id) {
+  if (state.saving) return;
+  if (!state.photosToAdd.length && !state.photosToRemove.length) {
+    state.editingId = null;
+    renderList();
+    return;
+  }
+
+  const entry = findEntry(id);
+  if (entry && !entry.text && !state.photosToAdd.length
+      && state.photosToRemove.length === entry.keys.length) {
+    toast("La entrada no tiene texto: deja al menos una foto", true);
+    return;
+  }
+
+  const fd = new FormData();
+  for (const f of state.photosToAdd) fd.append("files", f, f.name);
+  for (const k of state.photosToRemove) fd.append("remove_keys", k);
+  state.saving = true;
+  try {
+    await api(`/${id}/attachments`, { method: "PATCH", body: fd });
+    state.editingId = null;
+    await refresh();
+    toast("Fotos actualizadas");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.saving = false;
   }
 }
 
@@ -215,26 +260,42 @@ async function deleteEntry(id) {
 function entryHTML(e, opts) {
   const showDate = opts && opts.showDate && e.date;
   const editing = state.editingId === e.id;
+  const editingText = editing && state.editingMode === "text";
+  const editingPhotos = editing && state.editingMode === "photos";
 
   const head = showDate ? `<div class="entry-date">${esc(fmtLong(e.date))}</div>` : "";
 
-  const body = editing
+  const body = editingText
     ? `<textarea data-edit="${e.id}">${esc(e.text)}</textarea>`
     : `<div class="entry-text">${esc(e.text)}</div>`;
 
+  const photo = (k) => {
+    if (!editingPhotos) {
+      return `<img loading="lazy" src="${thumbURL(k)}" data-full="${esc(fullURL(k))}" alt="">`;
+    }
+    const removed = state.photosToRemove.includes(k);
+    return `<button class="photo-toggle${removed ? " removed" : ""}" data-act="toggle-photo" data-key="${esc(k)}"
+              aria-pressed="${removed}" aria-label="Quitar foto"><img src="${thumbURL(k)}" alt=""></button>`;
+  };
+
   const thumbs = (e.keys || []).length
-    ? `<div class="thumbs">${e.keys.map((k) =>
-        `<img loading="lazy" src="${thumbURL(k)}" data-full="${esc(fullURL(k))}" alt="">`
-      ).join("")}</div>`
+    ? `<div class="thumbs${editingPhotos ? " editing" : ""}">${e.keys.map(photo).join("")}</div>`
+    : "";
+
+  const photosSummary = editingPhotos
+    ? `<div class="pending"><span>Toca una foto para quitarla. ${state.photosToAdd.length} para añadir, ${state.photosToRemove.length} para quitar.</span></div>
+       <input type="file" id="entry-file-input" accept="image/*" multiple hidden>`
     : "";
 
   const actions = editing
-    ? `<div class="entry-actions">
-         <button class="link-btn" data-act="save" data-id="${e.id}">Guardar</button>
+    ? `${photosSummary}<div class="entry-actions">
+         ${editingPhotos ? `<button class="link-btn" data-act="pick-entry-files">Añadir fotos</button>` : ""}
+         <button class="link-btn" data-act="${editingPhotos ? "save-photos" : "save"}" data-id="${e.id}" data-date="${esc(e.date || "")}">Guardar</button>
          <button class="link-btn" data-act="cancel">Cancelar</button>
        </div>`
     : `<div class="entry-actions">
-         <button class="link-btn" data-act="edit" data-id="${e.id}">Editar</button>
+         <button class="link-btn" data-act="edit" data-id="${e.id}">Editar texto</button>
+         <button class="link-btn" data-act="edit-photos" data-id="${e.id}">Fotos</button>
          <button class="link-btn danger" data-act="del" data-id="${e.id}">Borrar</button>
        </div>`;
 
@@ -444,7 +505,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
 
-  const thumb = ev.target.closest(".thumbs img");
+  const thumb = ev.target.closest(".thumbs:not(.editing) img");
   if (thumb) {
     const box = document.getElementById("lightbox");
     box.querySelector("img").src = thumb.dataset.full;
@@ -508,9 +569,35 @@ document.addEventListener("click", async (ev) => {
 
   if (act === "edit") {
     state.editingId = Number(btn.dataset.id);
+    state.editingMode = "text";
     renderList();
     return;
   }
+
+  if (act === "edit-photos") {
+    state.editingId = Number(btn.dataset.id);
+    state.editingMode = "photos";
+    state.photosToAdd = [];
+    state.photosToRemove = [];
+    renderList();
+    return;
+  }
+
+  if (act === "toggle-photo") {
+    const key = btn.dataset.key;
+    state.photosToRemove = state.photosToRemove.includes(key)
+      ? state.photosToRemove.filter((k) => k !== key)
+      : state.photosToRemove.concat(key);
+    renderList();
+    return;
+  }
+
+  if (act === "pick-entry-files") {
+    document.getElementById("entry-file-input").click();
+    return;
+  }
+
+  if (act === "save-photos") return savePhotos(Number(btn.dataset.id));
 
   if (act === "cancel") {
     state.editingId = null;
@@ -521,9 +608,11 @@ document.addEventListener("click", async (ev) => {
   if (act === "save") {
     const ta = document.querySelector(`textarea[data-edit="${btn.dataset.id}"]`);
     if (!ta) return;
+    const id = Number(btn.dataset.id);
     const text = ta.value.trim();
-    if (!text) { toast("El texto no puede quedar vacío", true); return; }
-    return saveEdit(Number(btn.dataset.id), text);
+    // Solo puede quedarse sin texto si tiene fotos.
+    if (!text && !findEntry(id)?.keys?.length) { toast("El texto no puede quedar vacío", true); return; }
+    return saveEdit(id, text, btn.dataset.date);
   }
 
   if (act === "del") return deleteEntry(Number(btn.dataset.id));
@@ -564,6 +653,12 @@ document.addEventListener("change", async (ev) => {
   if (ev.target.id === "file-input") {
     state.pendingFiles = Array.from(ev.target.files || []);
     renderView();
+    return;
+  }
+
+  if (ev.target.id === "entry-file-input") {
+    state.photosToAdd = state.photosToAdd.concat(Array.from(ev.target.files || []));
+    renderList();
     return;
   }
 

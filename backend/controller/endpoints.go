@@ -120,13 +120,37 @@ func (h *DiaryHandler) Delete(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (h *DiaryHandler) Edit(c *fiber.Ctx) error {
+func (h *DiaryHandler) UpdateEntry(c *fiber.Ctx) error {
 	id, err := c.ParamsInt("id")
 	if err != nil {
 		return HandleError(fmt.Errorf("%w: id inválido", domain.ErrInvalidInput))
 	}
 
-	var req EditRequest
+	var req UpdateEntryRequest
+
+	err = c.BodyParser(&req)
+	if err != nil {
+		return HandleError(fmt.Errorf("%w: cuerpo inválido", domain.ErrInvalidInput))
+	}
+
+	ctx, cancel := context.WithTimeout(c.UserContext(), time.Second*5)
+	defer cancel()
+
+	err = h.service.UpdateEntry(ctx, id, req.Date, req.Text)
+	if err != nil {
+		return HandleError(err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (h *DiaryHandler) ModifyAttachments(c *fiber.Ctx) error {
+	id, err := c.ParamsInt("id")
+	if err != nil {
+		return HandleError(fmt.Errorf("%w: id inválido", domain.ErrInvalidInput))
+	}
+
+	var req ModifyAttachmentsRequest
 
 	err = c.BodyParser(&req)
 	if err != nil {
@@ -149,7 +173,7 @@ func (h *DiaryHandler) Edit(c *fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.UserContext(), time.Second*5)
 	defer cancel()
 
-	err = h.service.Edit(ctx, id, req.Date, req.Text, srcs)
+	err = h.service.ModifyAttachments(ctx, id, srcs, req.RemoveKeys)
 	if err != nil {
 		return HandleError(err)
 	}
@@ -304,5 +328,6 @@ func (h *DiaryHandler) RegisterRoutes(r fiber.Router) {
 	g.Post("/", h.Insert)
 	g.Get("/", h.GetByDate)
 	g.Delete("/:id", h.Delete)
-	g.Put("/:id", h.Edit)
+	g.Put("/:id", h.UpdateEntry)
+	g.Patch("/:id/attachments", h.ModifyAttachments)
 }

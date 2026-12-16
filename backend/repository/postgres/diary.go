@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const SELECT_ENTRIES = `
@@ -18,6 +19,7 @@ const SELECT_ENTRIES = `
 type Querier interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 func NewDiaryRepository(pool Querier) *DiaryRepository {
@@ -143,32 +145,30 @@ func (db *DiaryRepository) Delete(ctx context.Context, id int) ([]string, error)
 	return keys, nil
 }
 
-func (db *DiaryRepository) Edit(ctx context.Context, id int, date *domain.Date, text *string, keys []string) ([]string, error) {
+func (db *DiaryRepository) UpdateEntry(ctx context.Context, id int, date *domain.Date, text string) error {
+	query := `UPDATE diary_entries SET date = $1, text = $2 WHERE id = $3`
+
+	tag, err := db.pool.Exec(ctx, query, date, text, id)
+	if err != nil {
+		return fmt.Errorf("update diary entry: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+
+	return nil
+}
+
+func (db *DiaryRepository) ModifyAttachments(ctx context.Context, id int, add []string, remove []string) ([]string, error) {
 	tx, err := db.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("pool.Begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	// Update date and text
-	query := `UPDATE diary_entries SET date = COALESCE($1, date), text = COALESCE($2, text) WHERE id = $3`
+	query := `DELETE FROM attachments WHERE entry_id = $1 AND key = ANY($2) RETURNING key`
 
-	tag, err := tx.Exec(ctx, query, date, text, id)
-	if err != nil {
-		return nil, fmt.Errorf("update diary entry: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, domain.ErrNotFound
-	}
-
-	// Update attachments
-	if keys == nil {
-		return nil, tx.Commit(ctx)
-	}
-
-	query = `DELETE FROM attachments WHERE entry_id = $1 RETURNING key`
-
-	rows, err := tx.Query(ctx, query, id)
+	rows, err := tx.Query(ctx, query, id, remove)
 	if err != nil {
 		return nil, fmt.Errorf("delete entry attachments: %w", err)
 	}
@@ -178,7 +178,7 @@ func (db *DiaryRepository) Edit(ctx context.Context, id int, date *domain.Date, 
 		return nil, fmt.Errorf("parsing orphans: %w", err)
 	}
 
-	err = insertAttachments(ctx, tx, id, keys)
+	err = insertAttachments(ctx, tx, id, add)
 	if err != nil {
 		return nil, err
 	}

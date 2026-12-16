@@ -34,9 +34,13 @@ type SearchResponse struct {
 	HasMore bool          `json:"has_more"`
 }
 
-type EditRequest struct {
+type UpdateEntryRequest struct {
 	Date *domain.Date `form:"date"`
-	Text *string      `form:"text"`
+	Text string       `form:"text"`
+}
+
+type ModifyAttachmentsRequest struct {
+	RemoveKeys []string `form:"remove_keys"`
 }
 
 type AllAttachmentsRequest struct {

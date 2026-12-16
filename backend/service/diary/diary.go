@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"onyx/domain"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -94,24 +95,19 @@ func (d *Service) Delete(ctx context.Context, id int) error {
 	return nil
 }
 
-func (d *Service) Edit(ctx context.Context, id int, date *domain.Date, text *string, srcs []io.ReadSeeker) error {
-	if text == nil && len(srcs) == 0 && date == nil {
-		return fmt.Errorf("%w: entry inválido, nada que editar", domain.ErrInvalidInput)
-	}
-
-	var keys []string
-	var err error
-	if len(srcs) != 0 {
-		keys, err = d.storage.SaveAttachments(srcs)
+func (d *Service) UpdateEntry(ctx context.Context, id int, date *domain.Date, text string) error {
+	if text == "" {
+		entry, err := d.GetById(ctx, id)
 		if err != nil {
 			return err
 		}
+		if len(entry.Keys) == 0 {
+			return fmt.Errorf("%w: la entrada quedaría vacía", domain.ErrInvalidInput)
+		}
 	}
 
-	orphaned, err := d.db.Edit(ctx, id, date, text, keys)
+	err := d.db.UpdateEntry(ctx, id, date, text)
 	if err != nil {
-		d.storage.DeleteAttachmentFolders(keys)
-
 		if errors.Is(err, domain.ErrNotFound) {
 			return domain.ErrNotFound
 		}
@@ -119,7 +115,42 @@ func (d *Service) Edit(ctx context.Context, id int, date *domain.Date, text *str
 		return fmt.Errorf("%w: %w", domain.ErrDatabase, err)
 	}
 
-	d.storage.DeleteAttachmentFolders(orphaned)
+	return nil
+}
+
+func (d *Service) ModifyAttachments(ctx context.Context, id int, srcs []io.ReadSeeker, removeKeys []string) error {
+	entry, err := d.GetById(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	for _, key := range removeKeys {
+		if !slices.Contains(entry.Keys, key) {
+			return fmt.Errorf("%w: el adjunto no pertenece a la entrada", domain.ErrInvalidInput)
+		}
+	}
+
+	anyLeft := slices.ContainsFunc(entry.Keys,
+		func(key string) bool {
+			return !slices.Contains(removeKeys, key)
+		})
+
+	if entry.Text == "" && len(srcs) == 0 && !anyLeft {
+		return fmt.Errorf("%w: la entrada quedaría vacía", domain.ErrInvalidInput)
+	}
+
+	addKeys, err := d.storage.SaveAttachments(srcs)
+	if err != nil {
+		return err
+	}
+
+	orphans, err := d.db.ModifyAttachments(ctx, id, addKeys, removeKeys)
+	if err != nil {
+		d.storage.DeleteAttachmentFolders(addKeys)
+		return fmt.Errorf("%w: %w", domain.ErrDatabase, err)
+	}
+
+	d.storage.DeleteAttachmentFolders(orphans)
 
 	return nil
 }
