@@ -8,19 +8,12 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const SELECT_ENTRIES = `
 		SELECT d.id, d.date, d.text, COALESCE(array_agg(a.key ORDER BY a.key) FILTER (WHERE a.key is not NULL), '{}') AS keys
 		FROM diary_entries AS d
 		LEFT JOIN attachments AS a ON d.id = a.entry_id`
-
-type Querier interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
 
 func NewDiaryRepository(pool Querier) *DiaryRepository {
 	return &DiaryRepository{pool: pool}

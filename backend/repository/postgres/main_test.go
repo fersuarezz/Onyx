@@ -3,7 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"onyx/migrations"
+	"onyx/repository/postgres/migrations"
 	"os"
 	"testing"
 

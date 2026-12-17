@@ -63,10 +63,9 @@ backend/
 ├── controller/   HTTP layer: routes, handlers and DTOs
 ├── service/      Business logic, defines the interfaces it needs
 ├── repository/   Implementations
-│   ├── postgres/   Data access with pgx
+│   ├── postgres/   Data access with pgx and versioned SQL migrations
 │   └── storage/    Filesystem storage
 ├── domain/       Shared types and errors
-├── migrations/   Versioned SQL migrations
 └── composition.go  Dependency injection
 ```
 

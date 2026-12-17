@@ -32,6 +32,7 @@ func Run(dbURL string) error {
 	if err != nil {
 		return fmt.Errorf("migratepgx.WithInstance: %w", err)
 	}
+	defer driver.Close()
 
 	// Orchestrator
 	m, err := migrate.NewWithInstance("iofs", source, "pgx5", driver)

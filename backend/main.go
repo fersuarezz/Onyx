@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"onyx/migrations"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -34,24 +31,12 @@ func run(ctx context.Context) error {
 	MEDIA_ROOT := getenv("MEDIA_ROOT", "./media")
 	PORT := getenv("PORT", "8080")
 
-	// DB
-	err := migrations.Run(DATABASE_URL)
+	// App
+	pool, err := composeDatabase(ctx, DATABASE_URL)
 	if err != nil {
-		return fmt.Errorf("aplicando migraciones iniciales: %w", err)
-	}
-
-	pool, err := pgxpool.New(ctx, DATABASE_URL)
-	if err != nil {
-		return fmt.Errorf("creando el pool inicial: %w", err)
+		return err
 	}
 	defer pool.Close()
-
-	ctxPing, cancelPing := context.WithTimeout(ctx, time.Second*5)
-	defer cancelPing()
-	err = pool.Ping(ctxPing) // pool.New() es lazy
-	if err != nil {
-		return fmt.Errorf("conectandose al pool: %w", err)
-	}
 
 	app := buildApp(pool, MEDIA_ROOT)
 
