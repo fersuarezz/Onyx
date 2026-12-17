@@ -49,7 +49,12 @@ func (db *DiaryRepository) Insert(ctx context.Context, entry diary.Entry) (int, 
 		return 0, err
 	}
 
-	return id, tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", domain.ErrCommit, err)
+	}
+
+	return id, nil
 }
 
 func (db *DiaryRepository) GetByDate(ctx context.Context, date domain.Date, ignoreYear bool) ([]diary.Entry, error) {
@@ -132,7 +137,7 @@ func (db *DiaryRepository) Delete(ctx context.Context, id int) ([]string, error)
 
 	err = tx.Commit(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("commiteando tx: %w", err)
+		return nil, fmt.Errorf("%w: %w", domain.ErrCommit, err)
 	}
 
 	return keys, nil
@@ -176,7 +181,12 @@ func (db *DiaryRepository) ModifyAttachments(ctx context.Context, id int, add []
 		return nil, err
 	}
 
-	return orphans, tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrCommit, err)
+	}
+
+	return orphans, nil
 }
 
 func (db *DiaryRepository) AllAttachments(ctx context.Context, limit int, offset int) ([]string, bool, error) {

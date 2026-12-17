@@ -95,6 +95,8 @@ func (s *FileSystem) saveAttachment(src io.ReadSeeker) (string, error) {
 		return "", fmt.Errorf("%w: %w", domain.ErrFileSystem, err)
 	}
 
+	defer dst2.Close()
+
 	_, err = src.Seek(0, io.SeekStart)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", domain.ErrFileSystem, err)
@@ -103,8 +105,6 @@ func (s *FileSystem) saveAttachment(src io.ReadSeeker) (string, error) {
 	if err != nil {
 		return "", err
 	}
-
-	defer dst2.Close()
 
 	_, err = io.Copy(dst2, th)
 	if err != nil {

@@ -167,7 +167,7 @@ func (h *DiaryHandler) ModifyAttachments(c *fiber.Ctx) error {
 	defer closeAll(closers)
 
 	if err != nil {
-		return HandleError(fmt.Errorf("%w: cuerpo inválido", domain.ErrFileSystem))
+		return HandleError(err)
 	}
 
 	ctx, cancel := context.WithTimeout(c.UserContext(), time.Second*5)

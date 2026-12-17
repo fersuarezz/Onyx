@@ -43,7 +43,9 @@ func (d *Service) Insert(ctx context.Context, date domain.Date, text string, src
 
 	id, err := d.db.Insert(ctx, entry)
 	if err != nil {
-		d.storage.DeleteAttachmentFolders(keys)
+		if !errors.Is(err, domain.ErrCommit) {
+			d.storage.DeleteAttachmentFolders(keys)
+		}
 		return -1, fmt.Errorf("%w: %w", domain.ErrDatabase, err)
 	}
 
@@ -146,7 +148,9 @@ func (d *Service) ModifyAttachments(ctx context.Context, id int, srcs []io.ReadS
 
 	orphans, err := d.db.ModifyAttachments(ctx, id, addKeys, removeKeys)
 	if err != nil {
-		d.storage.DeleteAttachmentFolders(addKeys)
+		if !errors.Is(err, domain.ErrCommit) {
+			d.storage.DeleteAttachmentFolders(addKeys)
+		}
 		return fmt.Errorf("%w: %w", domain.ErrDatabase, err)
 	}
 
