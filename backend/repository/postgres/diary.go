@@ -267,12 +267,10 @@ func (db *DiaryRepository) queryEntries(ctx context.Context, query string, args 
 }
 
 func insertAttachments(ctx context.Context, tx pgx.Tx, id int, attachments []string) error {
-	query := `INSERT INTO attachments (entry_id, key) values ($1, $2)`
-	for _, att := range attachments {
-		_, err := tx.Exec(ctx, query, id, att)
-		if err != nil {
-			return fmt.Errorf("insert attachment: %w", err)
-		}
+	query := `INSERT INTO attachments (entry_id, key) SELECT $1, unnest($2::text[])`
+	_, err := tx.Exec(ctx, query, id, attachments)
+	if err != nil {
+		return fmt.Errorf("insert attachment: %w", err)
 	}
 
 	return nil
