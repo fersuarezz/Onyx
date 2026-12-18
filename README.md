@@ -12,14 +12,6 @@ A personal app suite made in Go. Currently it is just a diary app. Applying good
 - Automatic local backups
 - Automatic migrations
 
-## Roadmap
-- Unit tests
-- Redis cache
-- DB indexing
-- Better healthcheck
-- User auth
-
-
 ## Stack
 - Backend: Go, PostgreSQL
 - DevOps: GitHub Actions, GHCR, Docker, Tailscale
@@ -77,4 +69,4 @@ backend/
 
 
 ## Disclaimer
-The frontend was entirely developed using AI. It's a personal project and my passion is backend and dev-ops.
+The frontend was entirely developed using AI.

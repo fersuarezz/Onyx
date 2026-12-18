@@ -30,6 +30,7 @@ backend/onyx
 *.out
 coverage.txt
 coverage.html
+coverage.out
 cpu.prof
 mem.prof
 *.pprof

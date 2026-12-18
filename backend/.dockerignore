@@ -13,3 +13,4 @@ scripts/
 
 # Tests con testcontainers: no se ejecutan en el build.
 **/*_test.go
+coverage.out
