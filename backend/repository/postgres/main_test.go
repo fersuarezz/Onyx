@@ -58,7 +58,7 @@ func Run(m *testing.M) int {
 	}
 
 	// Create pool
-	pool, err := pgxpool.New(ctx, connStr)
+	pool, err := NewPool(ctx, connStr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "creando el pool: %v\n", err)
 		return 1
