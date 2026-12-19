@@ -3,19 +3,29 @@ package postgres
 import (
 	"context"
 	"errors"
-	"onyx/domain"
-	"onyx/service/diary"
 	"slices"
 	"testing"
+
+	"onyx/domain"
+	"onyx/service/diary"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Códigos de error de Postgres
+const (
+	foreignKeyViolation = "23503"
+	uniqueViolation     = "23505"
 )
 
 func newTestRepo(t *testing.T) *DiaryRepository {
 	t.Helper()
 
 	tx, err := testPool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	require.NoError(t, err)
 
 	t.Cleanup(func() {
 		tx.Rollback(context.Background())
@@ -40,8 +50,9 @@ func TestInsert(t *testing.T) {
 			wantKeys: []string{"a", "b"},
 		},
 		{
-			name:  "con fecha y sin adjuntos",
-			entry: diary.Entry{Date: &date, Text: "hola"},
+			name:     "con fecha y sin adjuntos",
+			entry:    diary.Entry{Date: &date, Text: "hola"},
+			wantKeys: []string{},
 		},
 		{
 			name:     "sin fecha y con adjuntos",
@@ -49,8 +60,9 @@ func TestInsert(t *testing.T) {
 			wantKeys: []string{"a"},
 		},
 		{
-			name:  "sin fecha ni adjuntos",
-			entry: diary.Entry{Text: "hola"},
+			name:     "sin fecha ni adjuntos",
+			entry:    diary.Entry{Text: "hola"},
+			wantKeys: []string{},
 		},
 	}
 
@@ -59,28 +71,10 @@ func TestInsert(t *testing.T) {
 			t.Parallel()
 			repo := newTestRepo(t)
 
-			id, err := repo.Insert(t.Context(), tt.entry)
-			if err != nil {
-				t.Fatalf("insert: %v", err)
-			}
+			id := mustInsert(t, repo, tt.entry)
 
-			got, err := repo.GetById(t.Context(), id)
-			if err != nil {
-				t.Fatalf("get by id: %v", err)
-			}
-
-			if got.ID != id {
-				t.Errorf("ID = %d, quiero %d", got.ID, id)
-			}
-			if got.Text != tt.entry.Text {
-				t.Errorf("Text = %q, quiero %q", got.Text, tt.entry.Text)
-			}
-			if !equalDates(got.Date, tt.entry.Date) {
-				t.Errorf("Date = %v, quiero %v", got.Date, tt.entry.Date)
-			}
-			if !slices.Equal(got.Keys, tt.wantKeys) {
-				t.Errorf("Keys = %v, quiero %v", got.Keys, tt.wantKeys)
-			}
+			want := diary.Entry{ID: id, Date: tt.entry.Date, Text: tt.entry.Text, Keys: tt.wantKeys}
+			assert.Equal(t, want, mustGet(t, repo, id))
 		})
 	}
 
@@ -89,17 +83,11 @@ func TestInsert(t *testing.T) {
 		repo := newTestRepo(t)
 
 		_, err := repo.Insert(t.Context(), diary.Entry{Text: "hola", Keys: []string{"a", "a"}})
-		if err == nil {
-			t.Fatal("esperaba un error")
-		}
+		requirePgError(t, err, uniqueViolation)
 
 		entries, _, err := repo.GetAtemporal(t.Context(), 10, 0)
-		if err != nil {
-			t.Fatalf("get atemporal: %v", err)
-		}
-		if len(entries) != 0 {
-			t.Errorf("entries = %v, quiero ninguna", entries)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, entries)
 	})
 }
 
@@ -113,13 +101,8 @@ func TestGetById(t *testing.T) {
 		id := mustInsert(t, repo, diary.Entry{Text: "una", Keys: []string{"a"}})
 		mustInsert(t, repo, diary.Entry{Text: "otra", Keys: []string{"b"}})
 
-		got := mustGet(t, repo, id)
-		if got.ID != id || got.Text != "una" {
-			t.Errorf("entry = %+v, quiero ID %d y Text %q", got, id, "una")
-		}
-		if !slices.Equal(got.Keys, []string{"a"}) {
-			t.Errorf("Keys = %v, quiero [a]", got.Keys)
-		}
+		want := diary.Entry{ID: id, Text: "una", Keys: []string{"a"}}
+		assert.Equal(t, want, mustGet(t, repo, id))
 	})
 
 	t.Run("si no existe devuelve ErrNotFound", func(t *testing.T) {
@@ -127,9 +110,7 @@ func TestGetById(t *testing.T) {
 		repo := newTestRepo(t)
 
 		_, err := repo.GetById(t.Context(), missingID)
-		if !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("err = %v, quiero ErrNotFound", err)
-		}
+		assert.ErrorIs(t, err, domain.ErrNotFound)
 	})
 }
 
@@ -176,6 +157,7 @@ func TestGetByDate(t *testing.T) {
 		{
 			name: "sin coincidencias",
 			date: domain.Date{Day: 5, Month: 3, Year: 2000},
+			want: []int{},
 		},
 	}
 
@@ -183,12 +165,8 @@ func TestGetByDate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			entries, err := repo.GetByDate(t.Context(), tt.date, tt.ignoreYear)
-			if err != nil {
-				t.Fatalf("get by date: %v", err)
-			}
-			if got := entryIDs(entries); !slices.Equal(got, tt.want) {
-				t.Errorf("IDs = %v, quiero %v", got, tt.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, entryIDs(entries))
 		})
 	}
 }
@@ -221,20 +199,14 @@ func TestSearch(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				entries, hasMore, err := repo.Search(t.Context(), tt.search, 10, 0)
-				if err != nil {
-					t.Fatalf("search: %v", err)
-				}
+				require.NoError(t, err)
 
 				var got []string
 				for _, entry := range entries {
 					got = append(got, entry.Text)
 				}
-				if !slices.Equal(got, tt.want) {
-					t.Errorf("textos = %q, quiero %q", got, tt.want)
-				}
-				if hasMore {
-					t.Error("hasMore = true, quiero false")
-				}
+				assert.Equal(t, tt.want, got)
+				assert.False(t, hasMore)
 			})
 		}
 	})
@@ -250,14 +222,10 @@ func TestSearch(t *testing.T) {
 		sameDay := mustInsert(t, repo, diary.Entry{Date: &domain.Date{Day: 15, Month: 6, Year: 2024}, Text: "hola"})
 
 		entries, _, err := repo.Search(t.Context(), "hola", 10, 0)
-		if err != nil {
-			t.Fatalf("search: %v", err)
-		}
+		require.NoError(t, err)
 
 		want := []int{newer, sameDay, atemporal, older}
-		if got := entryIDs(entries); !slices.Equal(got, want) {
-			t.Errorf("IDs = %v, quiero %v", got, want)
-		}
+		assert.Equal(t, want, entryIDs(entries))
 	})
 
 	t.Run("paginación", func(t *testing.T) {
@@ -289,23 +257,14 @@ func TestDelete(t *testing.T) {
 		other := mustInsert(t, repo, diary.Entry{Text: "otra", Keys: []string{"c"}})
 
 		keys, err := repo.Delete(t.Context(), id)
-		if err != nil {
-			t.Fatalf("delete: %v", err)
-		}
+		require.NoError(t, err)
 
-		slices.Sort(keys) // Delete no garantiza el orden
-		if !slices.Equal(keys, []string{"a", "b"}) {
-			t.Errorf("keys = %v, quiero [a b]", keys)
-		}
+		assert.ElementsMatch(t, []string{"a", "b"}, keys) // Delete no garantiza el orden
 
 		_, err = repo.GetById(t.Context(), id)
-		if !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("get by id: err = %v, quiero ErrNotFound", err)
-		}
+		assert.ErrorIs(t, err, domain.ErrNotFound)
 
-		if got := mustGet(t, repo, other); !slices.Equal(got.Keys, []string{"c"}) {
-			t.Errorf("Keys de la otra entrada = %v, quiero [c]", got.Keys)
-		}
+		assert.Equal(t, []string{"c"}, mustGet(t, repo, other).Keys, "keys de la otra entrada")
 	})
 
 	t.Run("sin adjuntos no devuelve keys", func(t *testing.T) {
@@ -315,12 +274,8 @@ func TestDelete(t *testing.T) {
 		id := mustInsert(t, repo, diary.Entry{Text: "hola"})
 
 		keys, err := repo.Delete(t.Context(), id)
-		if err != nil {
-			t.Fatalf("delete: %v", err)
-		}
-		if len(keys) != 0 {
-			t.Errorf("keys = %v, quiero ninguna", keys)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, keys)
 	})
 
 	t.Run("si no existe devuelve ErrNotFound", func(t *testing.T) {
@@ -328,9 +283,7 @@ func TestDelete(t *testing.T) {
 		repo := newTestRepo(t)
 
 		_, err := repo.Delete(t.Context(), missingID)
-		if !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("err = %v, quiero ErrNotFound", err)
-		}
+		assert.ErrorIs(t, err, domain.ErrNotFound)
 	})
 }
 
@@ -359,25 +312,13 @@ func TestUpdateEntry(t *testing.T) {
 			other := mustInsert(t, repo, diary.Entry{Date: tt.oldDate, Text: "otra"})
 
 			err := repo.UpdateEntry(t.Context(), id, tt.newDate, "después")
-			if err != nil {
-				t.Fatalf("update entry: %v", err)
-			}
+			require.NoError(t, err)
 
-			got := mustGet(t, repo, id)
-			if got.Text != "después" {
-				t.Errorf("Text = %q, quiero %q", got.Text, "después")
-			}
-			if !equalDates(got.Date, tt.newDate) {
-				t.Errorf("Date = %v, quiero %v", got.Date, tt.newDate)
-			}
-			if !slices.Equal(got.Keys, []string{"a"}) {
-				t.Errorf("Keys = %v, quiero [a]", got.Keys)
-			}
+			want := diary.Entry{ID: id, Date: tt.newDate, Text: "después", Keys: []string{"a"}}
+			assert.Equal(t, want, mustGet(t, repo, id))
 
-			gotOther := mustGet(t, repo, other)
-			if gotOther.Text != "otra" || !equalDates(gotOther.Date, tt.oldDate) {
-				t.Errorf("la otra entrada ha cambiado: %+v", gotOther)
-			}
+			wantOther := diary.Entry{ID: other, Date: tt.oldDate, Text: "otra", Keys: []string{}}
+			assert.Equal(t, wantOther, mustGet(t, repo, other), "la otra entrada no debe cambiar")
 		})
 	}
 
@@ -386,9 +327,7 @@ func TestUpdateEntry(t *testing.T) {
 		repo := newTestRepo(t)
 
 		err := repo.UpdateEntry(t.Context(), missingID, &date, "hola")
-		if !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("err = %v, quiero ErrNotFound", err)
-		}
+		assert.ErrorIs(t, err, domain.ErrNotFound)
 	})
 }
 
@@ -411,6 +350,7 @@ func TestModifyAttachments(t *testing.T) {
 			name:        "solo quita",
 			remove:      []string{"a", "b"},
 			wantOrphans: []string{"a", "b"},
+			wantKeys:    []string{},
 		},
 		{
 			name:        "añade y quita",
@@ -439,20 +379,11 @@ func TestModifyAttachments(t *testing.T) {
 			other := mustInsert(t, repo, diary.Entry{Text: "otra", Keys: []string{"a", "z"}})
 
 			orphans, err := repo.ModifyAttachments(t.Context(), id, tt.add, tt.remove)
-			if err != nil {
-				t.Fatalf("modify attachments: %v", err)
-			}
+			require.NoError(t, err)
 
-			slices.Sort(orphans) // RETURNING no garantiza el orden
-			if !slices.Equal(orphans, tt.wantOrphans) {
-				t.Errorf("orphans = %v, quiero %v", orphans, tt.wantOrphans)
-			}
-			if got := mustGet(t, repo, id); !slices.Equal(got.Keys, tt.wantKeys) {
-				t.Errorf("Keys = %v, quiero %v", got.Keys, tt.wantKeys)
-			}
-			if got := mustGet(t, repo, other); !slices.Equal(got.Keys, []string{"a", "z"}) {
-				t.Errorf("Keys de la otra entrada = %v, quiero [a z]", got.Keys)
-			}
+			assert.ElementsMatch(t, tt.wantOrphans, orphans) // RETURNING no garantiza el orden
+			assert.Equal(t, tt.wantKeys, mustGet(t, repo, id).Keys)
+			assert.Equal(t, []string{"a", "z"}, mustGet(t, repo, other).Keys, "keys de la otra entrada")
 		})
 	}
 
@@ -463,13 +394,8 @@ func TestModifyAttachments(t *testing.T) {
 		id := mustInsert(t, repo, diary.Entry{Text: "hola", Keys: []string{"a", "b"}})
 
 		_, err := repo.ModifyAttachments(t.Context(), id, []string{"b"}, []string{"a"})
-		if err == nil {
-			t.Fatal("esperaba un error")
-		}
-
-		if got := mustGet(t, repo, id); !slices.Equal(got.Keys, []string{"a", "b"}) {
-			t.Errorf("Keys = %v, quiero [a b]", got.Keys)
-		}
+		requirePgError(t, err, uniqueViolation)
+		assert.Equal(t, []string{"a", "b"}, mustGet(t, repo, id).Keys)
 	})
 
 	t.Run("añadir a una entrada que no existe falla", func(t *testing.T) {
@@ -477,9 +403,7 @@ func TestModifyAttachments(t *testing.T) {
 		repo := newTestRepo(t)
 
 		_, err := repo.ModifyAttachments(t.Context(), missingID, []string{"a"}, nil)
-		if err == nil {
-			t.Fatal("esperaba un error")
-		}
+		requirePgError(t, err, foreignKeyViolation)
 	})
 }
 
@@ -493,19 +417,15 @@ func TestAllAttachments(t *testing.T) {
 		mustInsert(t, repo, diary.Entry{Text: "hola"})
 
 		keys, hasMore, err := repo.AllAttachments(t.Context(), 10, 0)
-		if err != nil {
-			t.Fatalf("all attachments: %v", err)
-		}
-		if len(keys) != 0 || hasMore {
-			t.Errorf("keys = %v, hasMore = %t, quiero ninguna y false", keys, hasMore)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, keys)
+		assert.False(t, hasMore)
 	})
 
 	t.Run("orden y paginación", func(t *testing.T) {
 		t.Parallel()
 		repo := newTestRepo(t)
 
-		// Las keys van en orden contrario al esperado para que no acierte ordenando solo por key
 		atemporal := mustInsert(t, repo, diary.Entry{Keys: []string{"c"}})
 		setCreatedAt(t, repo, atemporal, "2024-06-15 12:00:00")
 		mustInsert(t, repo, diary.Entry{Date: &domain.Date{Day: 1, Month: 1, Year: 2024}, Keys: []string{"b", "a"}})
@@ -542,16 +462,70 @@ func TestGetAtemporal(t *testing.T) {
 	})
 }
 
-// missingID nunca existe: los ids generados empiezan en 1
+var errCommitFailed = errors.New("fallo en el commit")
+
+// Abre transacciones en las que solo falla el commit
+type failingCommitPool struct{ Querier }
+
+func (p failingCommitPool) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := p.Querier.Begin(ctx)
+	return failingCommitTx{tx}, err
+}
+
+type failingCommitTx struct{ pgx.Tx }
+
+func (failingCommitTx) Commit(context.Context) error { return errCommitFailed }
+
+func TestCommitFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, repo *DiaryRepository, id int) error
+	}{
+		{
+			name: "Insert",
+			call: func(ctx context.Context, repo *DiaryRepository, _ int) error {
+				_, err := repo.Insert(ctx, diary.Entry{Text: "hola", Keys: []string{"a"}})
+				return err
+			},
+		},
+		{
+			name: "Delete",
+			call: func(ctx context.Context, repo *DiaryRepository, id int) error {
+				_, err := repo.Delete(ctx, id)
+				return err
+			},
+		},
+		{
+			name: "ModifyAttachments",
+			call: func(ctx context.Context, repo *DiaryRepository, id int) error {
+				_, err := repo.ModifyAttachments(ctx, id, []string{"b"}, []string{"a"})
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+" devuelve ErrCommit", func(t *testing.T) {
+			t.Parallel()
+			repo := newTestRepo(t)
+			id := mustInsert(t, repo, diary.Entry{Text: "hola", Keys: []string{"a"}})
+
+			err := tt.call(t.Context(), NewDiaryRepository(failingCommitPool{repo.pool}), id)
+			assert.ErrorIs(t, err, domain.ErrCommit)
+			assert.ErrorIs(t, err, errCommitFailed)
+		})
+	}
+}
+
 const missingID = -1
 
 func mustInsert(t *testing.T, repo *DiaryRepository, entry diary.Entry) int {
 	t.Helper()
 
 	id, err := repo.Insert(t.Context(), entry)
-	if err != nil {
-		t.Fatalf("insert: %v", err)
-	}
+	require.NoError(t, err)
 	return id
 }
 
@@ -559,32 +533,27 @@ func mustGet(t *testing.T, repo *DiaryRepository, id int) diary.Entry {
 	t.Helper()
 
 	entry, err := repo.GetById(t.Context(), id)
-	if err != nil {
-		t.Fatalf("get by id: %v", err)
-	}
+	require.NoError(t, err)
 	return entry
 }
 
-// setCreatedAt hace falta porque now() devuelve siempre lo mismo dentro de una transacción
 func setCreatedAt(t *testing.T, repo *DiaryRepository, id int, createdAt string) {
 	t.Helper()
 
 	_, err := repo.pool.Exec(t.Context(),
 		`UPDATE diary_entries SET created_at = $1::text::timestamptz WHERE id = $2`, createdAt, id)
-	if err != nil {
-		t.Fatalf("set created_at: %v", err)
-	}
+	require.NoError(t, err)
 }
 
 func entryIDs(entries []diary.Entry) []int {
-	var ids []int
+	ids := []int{}
 	for _, entry := range entries {
 		ids = append(ids, entry.ID)
 	}
 	return ids
 }
 
-// checkPagination comprueba que fetch pagina sobre want, que debe tener al menos dos elementos
+// Comprueba que fetch pagina sobre want, que debe tener al menos dos elementos
 func checkPagination[T comparable](t *testing.T, want []T, fetch func(limit, offset int) ([]T, bool, error)) {
 	t.Helper()
 
@@ -600,26 +569,24 @@ func checkPagination[T comparable](t *testing.T, want []T, fetch func(limit, off
 		{name: "límite igual al total", limit: n, want: want},
 		{name: "primera página", limit: n - 1, want: want[:n-1], wantHasMore: true},
 		{name: "última página", limit: n - 1, offset: n - 1, want: want[n-1:]},
-		{name: "offset fuera de rango", limit: n, offset: n},
+		{name: "offset fuera de rango", limit: n, offset: n, want: []T{}},
 	}
 
 	for _, tt := range tests {
-		got, hasMore, err := fetch(tt.limit, tt.offset)
-		if err != nil {
-			t.Fatalf("%s: %v", tt.name, err)
-		}
-		if !slices.Equal(got, tt.want) {
-			t.Errorf("%s: got = %v, quiero %v", tt.name, got, tt.want)
-		}
-		if hasMore != tt.wantHasMore {
-			t.Errorf("%s: hasMore = %t, quiero %t", tt.name, hasMore, tt.wantHasMore)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			got, hasMore, err := fetch(tt.limit, tt.offset)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantHasMore, hasMore)
+		})
 	}
 }
 
-func equalDates(a, b *domain.Date) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
+// Comprueba que Postgres ha rechazado la operación con ese código
+func requirePgError(t *testing.T, err error, code string) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, code, pgErr.Code)
 }

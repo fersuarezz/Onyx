@@ -15,10 +15,10 @@ import (
 var testPool *pgxpool.Pool
 
 func TestMain(m *testing.M) {
-	os.Exit(Run(m))
+	os.Exit(run(m))
 }
 
-func Run(m *testing.M) int {
+func run(m *testing.M) int {
 	ctx := context.Background()
 
 	// Create container
@@ -47,8 +47,6 @@ func Run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "connection string: %v\n", err)
 		return 1
 	}
-
-	fmt.Println("CONNECTION: ", connStr)
 
 	// Migrations
 	err = migrations.Run(connStr)
