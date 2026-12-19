@@ -6,6 +6,8 @@ import (
 	"onyx/domain"
 )
 
+//go:generate go tool moq -out mocks_test.go . Repository Storage
+
 type Repository interface {
 	Insert(ctx context.Context, entry Entry) (int, error)
 	GetByDate(ctx context.Context, date domain.Date, ignoreYear bool) ([]Entry, error)
