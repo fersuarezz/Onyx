@@ -67,11 +67,9 @@ func (d *Service) GetByDate(ctx context.Context, date domain.Date, ignoreYear bo
 }
 
 func (d *Service) Search(ctx context.Context, text string, limit int, offset int) ([]Entry, bool, error) {
-	if limit < 1 || limit > 100 {
-		return nil, false, fmt.Errorf("%w: limit debe estar entre 1 y 100", domain.ErrInvalidInput)
-	}
-	if offset < 0 {
-		return nil, false, fmt.Errorf("%w: offset debe ser positivo", domain.ErrInvalidInput)
+	err := validatePage(limit, offset)
+	if err != nil {
+		return nil, false, err
 	}
 
 	entries, hasMore, err := d.db.Search(ctx, text, limit, offset)
@@ -160,11 +158,9 @@ func (d *Service) ModifyAttachments(ctx context.Context, id int, srcs []io.ReadS
 }
 
 func (d *Service) AllAttachments(ctx context.Context, limit int, offset int) ([]string, bool, error) {
-	if limit < 1 || limit > 100 {
-		return nil, false, fmt.Errorf("%w: limit debe estar entre 1 y 100", domain.ErrInvalidInput)
-	}
-	if offset < 0 {
-		return nil, false, fmt.Errorf("%w: offset debe ser positivo", domain.ErrInvalidInput)
+	err := validatePage(limit, offset)
+	if err != nil {
+		return nil, false, err
 	}
 
 	keys, hasMore, err := d.db.AllAttachments(ctx, limit, offset)
@@ -176,11 +172,9 @@ func (d *Service) AllAttachments(ctx context.Context, limit int, offset int) ([]
 }
 
 func (d *Service) GetAtemporal(ctx context.Context, limit int, offset int) ([]Entry, bool, error) {
-	if limit < 1 || limit > 100 {
-		return nil, false, fmt.Errorf("%w: limit debe estar entre 1 y 100", domain.ErrInvalidInput)
-	}
-	if offset < 0 {
-		return nil, false, fmt.Errorf("%w: offset debe ser positivo", domain.ErrInvalidInput)
+	err := validatePage(limit, offset)
+	if err != nil {
+		return nil, false, err
 	}
 
 	entries, hasMore, err := d.db.GetAtemporal(ctx, limit, offset)
@@ -216,4 +210,14 @@ func (d *Service) GetAttachment(key string, size string) (io.ReadSeekCloser, err
 	}
 
 	return file, nil
+}
+
+func validatePage(limit int, offset int) error {
+	if limit < 1 || limit > 100 {
+		return fmt.Errorf("%w: limit debe estar entre 1 y 100", domain.ErrInvalidInput)
+	}
+	if offset < 0 {
+		return fmt.Errorf("%w: offset debe ser positivo", domain.ErrInvalidInput)
+	}
+	return nil
 }
