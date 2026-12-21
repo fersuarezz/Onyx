@@ -41,9 +41,14 @@ func (s *FileSystem) SaveAttachments(srcs []io.ReadSeeker) ([]string, error) {
 }
 
 func (s *FileSystem) deleteAttachmentFolder(key string) error {
+	err := uuid.Validate(key)
+	if err != nil {
+		return fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
+	}
+
 	folder := filepath.Join(s.mediaRoot, key)
 
-	err := os.RemoveAll(folder)
+	err = os.RemoveAll(folder)
 	if err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrFileSystem, err)
 	}
@@ -133,6 +138,11 @@ func (s *FileSystem) saveAttachment(src io.ReadSeeker) (string, error) {
 }
 
 func (s *FileSystem) Open(key string, size string) (io.ReadSeekCloser, error) {
+	err := uuid.Validate(key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
+	}
+
 	var file string
 	switch size {
 	case SizeFull:
