@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const url = "https://github.com/fersuarezz/Onyx"
+const fixLabel = "ai-fix"
+
+var root = "."
+var repoDir = filepath.Join(root, "repo")
+
+func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return string(out), nil
+}
+
+func CloneDev(ctx context.Context) error {
+	err := os.RemoveAll(repoDir)
+	if err != nil {
+		return err
+	}
+	_, err = run(ctx, root, "git", "clone", "--branch", "dev", url, "repo")
+	return err
+}
+
+func OpenNewPr(ctx context.Context, pr NewPr, commitMessage string) (string, error) {
+	branch := "ai/" + pr.BranchName
+
+	_, err := run(ctx, repoDir, "git", "switch", "-c", branch)
+	if err != nil {
+		return "", err
+	}
+
+	err = CommitAndPush(ctx, commitMessage)
+	if err != nil {
+		return "", err
+	}
+
+	out, err := run(ctx, repoDir, "gh", "pr", "create", "--base", "dev", "--head", branch, "--title", "[AI] "+pr.Title, "--body", pr.Description)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func DiffLength(ctx context.Context) (int, error) {
+	_, err := run(ctx, repoDir, "git", "add", "--intent-to-add", ".") // Track git untracked files
+	if err != nil {
+		return 0, err
+	}
+
+	out, err := run(ctx, repoDir, "git", "diff")
+	if err != nil {
+		return 0, err
+	}
+	return strings.Count(out, "\n"), nil
+}
+
+func CommitAndPush(ctx context.Context, message string) error {
+	steps := [][]string{
+		{"git", "add", "."},
+		{"git", "commit", "-m", message},
+		{"git", "push", "-u", "origin", "HEAD"},
+	}
+
+	for _, s := range steps {
+		_, err := run(ctx, repoDir, s[0], s[1:]...)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func CleanDiff(ctx context.Context) error {
+	_, err := run(ctx, repoDir, "git", "reset", "--hard")
+	if err != nil {
+		return err
+	}
+	_, err = run(ctx, repoDir, "git", "clean", "-fd")
+	return err
+}
+
+func SwitchToBranch(ctx context.Context, branch string) error {
+	_, err := run(ctx, repoDir, "git", "switch", branch)
+	return err
+}
+
+func RemoveFixLabel(ctx context.Context, pr Pr) error {
+	_, err := run(ctx, repoDir, "gh", "pr", "edit", strconv.Itoa(pr.Number), "--remove-label", fixLabel)
+	return err
+}
+
+func ListPrs(ctx context.Context) ([]Pr, error) {
+	out, err := run(ctx, repoDir, "gh", "pr", "list",
+		"--state", "open",
+		"--label", fixLabel,
+		"--json", "number,title,body,headRefName,comments",
+		"--jq", "[.[] | {number, title, body, headRefName, comments: [.comments[] | {author: .author.login, body}]}]",
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	var prs []Pr
+	err = json.Unmarshal([]byte(out), &prs)
+	if err != nil {
+		return nil, fmt.Errorf("parse gh pr list: %w", err)
+	}
+
+	// Filter trusted authors
+	for i := range prs {
+		prs[i].Comments = slices.DeleteFunc(prs[i].Comments, func(c PrComment) bool {
+			return !slices.Contains(cfg.AllowedAuthors, c.Author)
+		})
+	}
+	return prs, nil
+}
+
+func CheckForbidden(ctx context.Context, forbidden []string) (bool, error) {
+	_, err := run(ctx, repoDir, "git", "add", "--intent-to-add", ".")
+	if err != nil {
+		return false, err
+	}
+
+	out, err := run(ctx, repoDir, "git", "diff", "--name-only", "--no-renames", "-z")
+	if err != nil {
+		return false, err
+	}
+
+	for _, path := range strings.Split(out, "\x00") {
+		for _, f := range forbidden {
+			if path == f || strings.HasPrefix(path, f+"/") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
