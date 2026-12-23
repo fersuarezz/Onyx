@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 
 const url = "https://github.com/fersuarezz/Onyx"
 const fixLabel = "ai-fix"
+const responseFile = "response.json"
 
 var root = "."
 var repoDir = filepath.Join(root, "repo")
+var outDir = filepath.Join(root, "out")
 
 func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -86,13 +89,21 @@ func CommitAndPush(ctx context.Context, message string) error {
 	return nil
 }
 
-func CleanDiff(ctx context.Context) error {
+func Reset(ctx context.Context) error {
 	_, err := run(ctx, repoDir, "git", "reset", "--hard")
 	if err != nil {
 		return err
 	}
 	_, err = run(ctx, repoDir, "git", "clean", "-fd")
-	return err
+	if err != nil {
+		return err
+	}
+
+	err = os.RemoveAll(outDir)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(outDir, 0o755)
 }
 
 func SwitchToBranch(ctx context.Context, branch string) error {
@@ -102,6 +113,11 @@ func SwitchToBranch(ctx context.Context, branch string) error {
 
 func RemoveFixLabel(ctx context.Context, pr Pr) error {
 	_, err := run(ctx, repoDir, "gh", "pr", "edit", strconv.Itoa(pr.Number), "--remove-label", fixLabel)
+	return err
+}
+
+func CommentOnPr(ctx context.Context, pr Pr, body string) error {
+	_, err := run(ctx, repoDir, "gh", "pr", "comment", strconv.Itoa(pr.Number), "--body", body)
 	return err
 }
 
@@ -150,4 +166,18 @@ func CheckForbidden(ctx context.Context, forbidden []string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+func ReadResponse(resp Response) error {
+	data, err := os.ReadFile(filepath.Join(outDir, responseFile))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", responseFile, err)
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(resp)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", responseFile, err)
+	}
+	return nil
 }
