@@ -744,4 +744,29 @@ document.getElementById("view").addEventListener("touchend", async (ev) => {
   await refresh();
 });
 
+// En el móvil la app puede seguir abierta de un día para otro. Al volver a ella,
+// "Hoy" tiene que ser el día actual y no el de cuando se cargó.
+let knownToday = state.date;
+
+async function syncToday() {
+  const today = todayISO();
+  if (today === knownToday) return;
+  const wasToday = state.date === knownToday;
+  knownToday = today;
+
+  // Con algo a medias en el diario no se cambia de día: solo se corrige el chip,
+  // que deja de decir "Hoy" y muestra la fecha con la que se va a guardar.
+  const writing = state.section === "diario"
+    && (state.draft.trim() || state.pendingFiles.length || state.editingId !== null);
+  if (wasToday && !writing) {
+    state.date = today;
+    if (state.section === "diario" && state.tab === "hoy") return refresh();
+  }
+  renderTopbar();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncToday();
+});
+
 refresh();
