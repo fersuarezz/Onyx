@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"onyx/domain"
 
@@ -662,4 +664,24 @@ func TestGetById(t *testing.T) {
 			assert.ErrorIs(t, err, tt.repoErr)
 		})
 	}
+}
+
+func TestSlowStorageKeepsDBTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // Reloj simulado
+		svc, repo, storage := newTestService()
+		storage.SaveAttachmentsFunc = func(srcs []io.ReadSeeker) ([]string, error) {
+			time.Sleep(time.Minute)
+			return []string{"a"}, nil
+		}
+		storage.DeleteAttachmentFoldersFunc = func(keys []string) {}
+		repo.GetByIdFunc = func(ctx context.Context, id int) (Entry, error) { return Entry{Text: "hola"}, nil }
+		repo.InsertFunc = func(ctx context.Context, entry Entry) (int, error) { return 7, ctx.Err() }
+		repo.ModifyAttachmentsFunc = func(ctx context.Context, id int, add, remove []string) ([]string, error) { return nil, ctx.Err() }
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := svc.Insert(ctx, domain.Date{}, "hola", nil)
+		assert.NoError(t, err)
+		assert.NoError(t, svc.ModifyAttachments(ctx, 7, nil, nil))
+	})
 }

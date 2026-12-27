@@ -7,9 +7,14 @@ import (
 	"io"
 	"onyx/domain"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+// Plazo propio para escribir en la BD tras guardar adjuntos: procesar las fotos
+// no atiende a ctx y puede haber agotado el suyo.
+const dbTimeout = 5 * time.Second
 
 type Service struct {
 	db      Repository
@@ -41,7 +46,10 @@ func (d *Service) Insert(ctx context.Context, date domain.Date, text string, src
 		Keys: keys,
 	}
 
-	id, err := d.db.Insert(ctx, entry)
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
+	defer cancel()
+
+	id, err := d.db.Insert(dbCtx, entry)
 	if err != nil {
 		if !errors.Is(err, domain.ErrCommit) {
 			d.storage.DeleteAttachmentFolders(keys)
@@ -144,7 +152,10 @@ func (d *Service) ModifyAttachments(ctx context.Context, id int, srcs []io.ReadS
 		return err
 	}
 
-	orphans, err := d.db.ModifyAttachments(ctx, id, addKeys, removeKeys)
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
+	defer cancel()
+
+	orphans, err := d.db.ModifyAttachments(dbCtx, id, addKeys, removeKeys)
 	if err != nil {
 		if !errors.Is(err, domain.ErrCommit) {
 			d.storage.DeleteAttachmentFolders(addKeys)
