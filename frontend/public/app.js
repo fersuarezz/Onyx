@@ -124,11 +124,42 @@ async function checkPrevDay() {
   } catch (_) { /* sin aviso */ }
 }
 
-async function loadNotes() {
-  const qs = new URLSearchParams({ limit: String(NOTES_LIMIT), offset: "0" });
+async function fetchNotes(offset) {
+  const qs = new URLSearchParams({ limit: String(NOTES_LIMIT), offset: String(offset) });
   const data = await api(`/atemporal?${qs}`);
-  state.notes = data.entries || [];
-  state.notesHasMore = !!data.has_more;
+  return { entries: data.entries || [], hasMore: !!data.has_more };
+}
+
+// Vuelve a pedir todas las páginas que ya estaban cargadas: si no, una nota antigua
+// desaparecería de la lista justo después de editarla.
+async function loadNotes() {
+  const loaded = state.notes.length;
+  let notes = [];
+  let page;
+  do {
+    page = await fetchNotes(notes.length);
+    notes = notes.concat(page.entries);
+  } while (page.hasMore && notes.length < loaded);
+  state.notes = notes;
+  state.notesHasMore = page.hasMore;
+}
+
+async function loadMoreNotes(btn) {
+  btn.disabled = true; // evita pedir dos veces la misma página
+  try {
+    const page = await fetchNotes(state.notes.length);
+    if (!btn.isConnected) return; // la vista se ha repintado mientras cargaba
+    state.notes = state.notes.concat(page.entries);
+    state.notesHasMore = page.hasMore;
+    // Se añaden al final sin repintar la lista, para no perder una edición a medias.
+    document.getElementById("list")
+      .insertAdjacentHTML("beforeend", page.entries.map((e) => entryHTML(e)).join(""));
+    btn.hidden = !page.hasMore;
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function runSearch(append) {
@@ -420,6 +451,7 @@ function renderView() {
       <div class="pad">
         <div class="section-label">TODAS LAS NOTAS</div>
         <div id="list">${listHTML(state.notes, { emptyText: "Todavía no hay notas sueltas." })}</div>
+        <button class="more" data-act="more-notes" ${state.notesHasMore ? "" : "hidden"}>Cargar más</button>
       </div>`;
     return;
   }
@@ -618,6 +650,8 @@ document.addEventListener("click", async (ev) => {
   if (act === "del") return deleteEntry(Number(btn.dataset.id));
 
   if (act === "more-results") return runSearch(true);
+
+  if (act === "more-notes") return loadMoreNotes(btn);
 
   if (act === "open-result") {
     const date = btn.dataset.date;
