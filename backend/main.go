@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Punto de entrada: arranca el servidor y espera una señal para apagarlo.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
