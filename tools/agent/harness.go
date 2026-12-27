@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"text/template"
 )
 
 func ReadAndValidateResponse(ctx context.Context, resp Response) error {
@@ -42,8 +44,21 @@ func ReadAndValidateResponse(ctx context.Context, resp Response) error {
 	return nil
 }
 
-func BuildPromptFromPR(pr Pr) string {
+var tmpl = template.Must(template.New("PromptPr").Parse(PROMPT_PR))
 
+func BuildPromptFromPR(pr Pr) (string, error) {
+	var sb strings.Builder
+
+	err := tmpl.Execute(&sb, struct {
+		Pr
+		Config
+	}{pr, cfg})
+
+	if err != nil {
+		return "", fmt.Errorf("execute prompt template: %w", err)
+	}
+
+	return sb.String(), nil
 }
 
 func RunPrWorkflow(ctx context.Context, pr Pr) error {
@@ -57,7 +72,12 @@ func RunPrWorkflow(ctx context.Context, pr Pr) error {
 		return fmt.Errorf("switch to %s: %w", pr.Branch, err)
 	}
 
-	out, err := RunAgent(ctx, BuildPromptFromPR(pr))
+	prompt, err := BuildPromptFromPR(pr)
+	if err != nil {
+		return fmt.Errorf("build prompt: %w", err)
+	}
+
+	out, err := RunAgent(ctx, prompt)
 	if err != nil {
 		return fmt.Errorf("run agent: %w\n%s", err, out)
 	}
@@ -81,7 +101,13 @@ func RunPrWorkflow(ctx context.Context, pr Pr) error {
 			return fmt.Errorf("comment on pr: %w", err)
 		}
 	}
-	// TODO: update memory.md with response.Memory
+
+	if response.Memory != "" {
+		err = UpdateMemory(response.Memory)
+		if err != nil {
+			return fmt.Errorf("update memory: %w", err)
+		}
+	}
 
 	err = RemoveFixLabel(ctx, pr)
 	if err != nil {

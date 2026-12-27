@@ -93,6 +93,7 @@ temp/
 *.bak
 *.orig
 *.rej
+tools/agent/repo/
 
 # --- Editores e IDEs ---
 .vscode/*

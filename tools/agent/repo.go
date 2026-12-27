@@ -20,6 +20,7 @@ const responseFile = "response.json"
 var root = "."
 var repoDir = filepath.Join(root, "repo")
 var outDir = filepath.Join(root, "out")
+var memoryFile = filepath.Join(root, "memory.md")
 
 func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -167,6 +168,7 @@ func CheckForbidden(ctx context.Context, forbidden []string) (bool, error) {
 	}
 	return false, nil
 }
+
 func ReadResponse(resp Response) error {
 	data, err := os.ReadFile(filepath.Join(outDir, responseFile))
 	if err != nil {
@@ -180,4 +182,19 @@ func ReadResponse(resp Response) error {
 		return fmt.Errorf("parse %s: %w", responseFile, err)
 	}
 	return nil
+}
+
+func UpdateMemory(memory string) error {
+	file, err := os.Create(memoryFile)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", memoryFile, err)
+	}
+	defer file.Close()
+
+	_, err = file.WriteString(memory)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", memoryFile, err)
+	}
+
+	return file.Close()
 }

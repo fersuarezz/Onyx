@@ -111,3 +111,25 @@ func (p NewPr) validate() error {
 	}
 	return nil
 }
+
+/*
+const PROMPT_EXPLORATORY = `
+Analiza este repositorio en busca de fallos de seguridad, optimizaciones de rendimiento o bugs. Centrate en cambios pequeños, de
+` */
+
+const PROMPT_PR = `
+Aplica en el repositorio lo que pide el owner en esta PR:
+- Título: {{.Title}}
+- Descripción: {{.Description}}
+- Comentarios del owner:
+{{range .Comments}}  - {{.Body}}
+{{end}}
+Lee antes /repo/tools/agent/memory.md.
+Límites: diff máximo de {{.MaxDiff}} líneas. No toques {{range .Forbidden}}{{.}} {{end}}. No hagas commit.
+
+Al terminar, escribe en /out/response.json solo estos campos:
+- made_changes (bool, obligatorio)
+- commit_message: una línea en inglés, si y solo si made_changes es true
+- comment: respuesta en la PR, obligatorio si made_changes es false
+- memory: contenido final íntegro de memory.md, sólo si has hecho algún cambio
+`
