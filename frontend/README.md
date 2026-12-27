@@ -63,8 +63,8 @@ Ninguna está tocada, son notas de lo que vi al cablear:
    usa `date = COALESCE($1, date)`, así que mandar `date` vacío no la borra.
 2. **Editar adjuntos es todo o nada.** Si `Edit` recibe `keys != nil`, borra
    todos los adjuntos y mete los nuevos. Por eso la v1 solo edita el texto.
-3. **Timeout de 5 s en `Insert`.** Subiendo varias fotos grandes desde el móvil
-   con 4G se puede quedar corto y devolver 504.
+3. **Timeout de 5 s al subir fotos.** Solo limita la BD: guardar los ficheros y
+   generar las miniaturas puede tardar más sin devolver 504.
 4. **`date` vacío rompe el parseo.** `domain.Date.UnmarshalText("")` da error, así
    que el frontend directamente no manda el campo `date` para las atemporales
    (es lo que hace que se guarden como `NULL`).
