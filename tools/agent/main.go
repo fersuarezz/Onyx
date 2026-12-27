@@ -34,5 +34,19 @@ func main() {
 			log.Printf("pr #%d: %v", pr.Number, err)
 		}
 	}
-	//TODO: Run exploratory workflow
+
+	for i := 1; i <= cfg.MaxExplorations; i++ {
+		madeChanges, err := RunExploratoryWorkflow(ctx)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				log.Fatalf("global timeout reached during exploration %d: %v", i, err)
+			}
+			log.Printf("exploration %d: %v", i, err)
+			continue
+		}
+		if !madeChanges {
+			log.Printf("exploration %d: nothing to do, stopping", i)
+			break
+		}
+	}
 }

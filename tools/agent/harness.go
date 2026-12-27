@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"text/template"
 )
@@ -114,4 +115,69 @@ func RunPrWorkflow(ctx context.Context, pr Pr) error {
 		return fmt.Errorf("remove label: %w", err)
 	}
 	return nil
+}
+
+var tmplExploratory = template.Must(template.New("PromptExploratory").Parse(PROMPT_EXPLORATORY))
+
+func BuildExploratoryPrompt(openPrs []Pr) (string, error) {
+	var sb strings.Builder
+
+	err := tmplExploratory.Execute(&sb, struct {
+		Config
+		OpenPrs []Pr
+	}{cfg, openPrs})
+	if err != nil {
+		return "", fmt.Errorf("execute prompt template: %w", err)
+	}
+
+	return sb.String(), nil
+}
+
+func RunExploratoryWorkflow(ctx context.Context) (bool, error) {
+	err := Reset(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reset: %w", err)
+	}
+
+	err = SwitchToBranch(ctx, "dev")
+	if err != nil {
+		return false, fmt.Errorf("switch to dev: %w", err)
+	}
+
+	openPrs, err := ListAiPrs(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list ai prs: %w", err)
+	}
+
+	prompt, err := BuildExploratoryPrompt(openPrs)
+	if err != nil {
+		return false, fmt.Errorf("build prompt: %w", err)
+	}
+
+	out, err := RunAgent(ctx, prompt)
+	if err != nil {
+		return false, fmt.Errorf("run agent: %w\n%s", err, out)
+	}
+
+	var response ExploreResponse
+	err = ReadAndValidateResponse(ctx, &response)
+	if err != nil {
+		return false, fmt.Errorf("invalid response: %w", err)
+	}
+
+	if *response.MadeChanges {
+		url, err := OpenNewPr(ctx, *response.NewPr, response.CommitMessage)
+		if err != nil {
+			return false, fmt.Errorf("open new pr: %w", err)
+		}
+		log.Printf("opened %s", url)
+	}
+
+	if response.Memory != "" {
+		err = UpdateMemory(response.Memory)
+		if err != nil {
+			return false, fmt.Errorf("update memory: %w", err)
+		}
+	}
+	return *response.MadeChanges, nil
 }

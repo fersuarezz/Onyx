@@ -14,6 +14,8 @@ WORKDIR /repo
 
 # El prompt llega por stdin (docker run -i)
 ENTRYPOINT ["claude", "-p", \
+	"--model", "opus", \
+	"--effort", "xhigh", \
 	"--output-format", "json", \
 	"--permission-mode", "acceptEdits", \
 	"--allowedTools", "Read,Edit,Write,Glob,Grep", \

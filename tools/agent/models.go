@@ -6,21 +6,25 @@ import (
 )
 
 type Config struct {
-	Active         bool     // Wheter ai prs are enabled
-	MaxDiff        int      // Max length of the commit
-	Forbidden      []string // Files that ai must not edit
-	AllowedAuthors []string // only comments from these GitHub logins reach the prompt
-	Timeout        time.Duration
-	AgentTimeout   time.Duration
+	Active          bool     // Wheter ai prs are enabled
+	RepoURL         string   // clone github URL
+	MaxDiff         int      // Max length of the commit
+	Forbidden       []string // Files that ai must not edit
+	AllowedAuthors  []string // only comments from these GitHub logins reach the prompt
+	Timeout         time.Duration
+	AgentTimeout    time.Duration
+	MaxExplorations int // exploratory runs per execution. Stops earlier if the agent finds nothing to do
 }
 
 var cfg = Config{
-	Active:         true,
-	MaxDiff:        100,
-	Forbidden:      []string{"tools/agent", ".github"},
-	AllowedAuthors: []string{"fersuarezz"},
-	Timeout:        2 * time.Hour,
-	AgentTimeout:   30 * time.Minute,
+	Active:          true,
+	RepoURL:         "https://github.com/fersuarezz/Onyx",
+	MaxDiff:         100,
+	Forbidden:       []string{"tools/agent", ".github"},
+	AllowedAuthors:  []string{"fersuarezz"},
+	Timeout:         2 * time.Hour,
+	AgentTimeout:    30 * time.Minute,
+	MaxExplorations: 5,
 }
 
 type NewPr struct {
@@ -112,10 +116,23 @@ func (p NewPr) validate() error {
 	return nil
 }
 
-/*
 const PROMPT_EXPLORATORY = `
-Analiza este repositorio en busca de fallos de seguridad, optimizaciones de rendimiento o bugs. Centrate en cambios pequeños, de
-` */
+Analiza este repositorio en busca de fallos de seguridad, optimizaciones de rendimiento o bugs. Centrate en cambios pequeños, de máximo {{.MaxDiff}} líneas de diff.
+Elige un único problema, el más importante que encuentres, y corrígelo. Si no encuentras nada que merezca la pena, no cambies nada.
+Lee antes /memory.md.
+{{if .OpenPrs}}Estas PRs tuyas siguen abiertas; no repitas ni solapes sus cambios:
+{{range .OpenPrs}}- {{.Title}}: {{.Description}}
+{{end}}{{end}}Límites: no toques {{range .Forbidden}}{{.}} {{end}}. No hagas commit.
+
+Al terminar, escribe en /out/response.json solo estos campos:
+- made_changes (bool, obligatorio)
+- commit_message: una línea en inglés, si y solo si made_changes es true
+- new_pr: si y solo si made_changes es true, un objeto con:
+  - branch_name: nombre corto en kebab-case, sin prefijo
+  - title: título de la PR en inglés
+  - description: qué problema has encontrado, por qué lo es y cómo lo has corregido
+- memory: contenido final íntegro de memory.md, sólo si has hecho algún cambio
+`
 
 const PROMPT_PR = `
 Aplica en el repositorio lo que pide el owner en esta PR:
@@ -124,7 +141,7 @@ Aplica en el repositorio lo que pide el owner en esta PR:
 - Comentarios del owner:
 {{range .Comments}}  - {{.Body}}
 {{end}}
-Lee antes /repo/tools/agent/memory.md.
+Lee antes /memory.md.
 Límites: diff máximo de {{.MaxDiff}} líneas. No toques {{range .Forbidden}}{{.}} {{end}}. No hagas commit.
 
 Al terminar, escribe en /out/response.json solo estos campos:

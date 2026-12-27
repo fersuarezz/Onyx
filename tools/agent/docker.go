@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -28,6 +30,10 @@ func RunAgent(ctx context.Context, prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	memoryAbs, err := filepath.Abs(memoryFile)
+	if err != nil {
+		return "", err
+	}
 
 	args := []string{
 		"run", "--rm", "-i", "--name", image,
@@ -37,9 +43,18 @@ func RunAgent(ctx context.Context, prompt string) (string, error) {
 		"-v", repoAbs + ":/repo",
 		"-v", filepath.Join(repoAbs, ".git") + ":/repo/.git:ro",
 		"-v", outAbs + ":/out",
-		"-e", "CLAUDE_CODE_OAUTH_TOKEN",
-		image,
+		"-v", memoryAbs + ":/memory.md:ro",
+		"--env-file", filepath.Join(root, ".env"),
 	}
+
+	// On Linux, run as the host user so the agent has write permissions.
+	if runtime.GOOS != "windows" {
+		args = append(args,
+			"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+			"-e", "HOME=/home/node",
+		)
+	}
+	args = append(args, image)
 
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdin = strings.NewReader(prompt)

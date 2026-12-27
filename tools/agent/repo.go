@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,6 @@ import (
 	"strings"
 )
 
-const url = "https://github.com/fersuarezz/Onyx"
 const fixLabel = "ai-fix"
 const responseFile = "response.json"
 
@@ -37,7 +38,7 @@ func CloneDev(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, root, "git", "clone", "--branch", "dev", url, "repo")
+	_, err = run(ctx, root, "git", "clone", "--branch", "dev", cfg.RepoURL, "repo")
 	return err
 }
 
@@ -104,7 +105,17 @@ func Reset(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return os.MkdirAll(outDir, 0o755)
+	err = os.MkdirAll(outDir, 0o755)
+	if err != nil {
+		return err
+	}
+
+	// Ensures memory.md exists
+	_, err = os.Stat(memoryFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.WriteFile(memoryFile, nil, 0o644)
+	}
+	return err
 }
 
 func SwitchToBranch(ctx context.Context, branch string) error {
@@ -144,6 +155,25 @@ func ListPrs(ctx context.Context) ([]Pr, error) {
 		prs[i].Comments = slices.DeleteFunc(prs[i].Comments, func(c PrComment) bool {
 			return !slices.Contains(cfg.AllowedAuthors, c.Author)
 		})
+	}
+	return prs, nil
+}
+
+func ListAiPrs(ctx context.Context) ([]Pr, error) {
+	out, err := run(ctx, repoDir, "gh", "pr", "list",
+		"--state", "open",
+		"--limit", "100",
+		"--json", "number,title,body,headRefName",
+		"--jq", `[.[] | select(.headRefName | startswith("ai/"))]`,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	var prs []Pr
+	err = json.Unmarshal([]byte(out), &prs)
+	if err != nil {
+		return nil, fmt.Errorf("parse gh pr list: %w", err)
 	}
 	return prs, nil
 }
