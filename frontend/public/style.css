@@ -37,6 +37,9 @@ a:hover { color: var(--text); }
   background: var(--bg);
 }
 
+/* Bloqueada mientras se envía. El retardo evita un parpadeo si termina enseguida. */
+#app[inert] { opacity: .55; transition: opacity .2s .3s; }
+
 /* ---------- topbar ---------- */
 #topbar {
   flex: none;

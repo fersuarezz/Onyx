@@ -174,6 +174,17 @@ function findEntry(id) {
   return list.find((e) => e.id === id);
 }
 
+// Bloquea la app mientras se envía: al terminar se vacía el borrador y se repinta la
+// vista, así que se perdería sin avisar lo que se escribiera o eligiera entretanto.
+function setSaving(saving) {
+  state.saving = saving;
+  document.getElementById("app").inert = saving;
+  if (!saving) return;
+  document.activeElement?.blur(); // cierra el teclado aunque el navegador no lo haga con inert
+  toast("Guardando…");
+  clearTimeout(toastTimer); // no se oculta solo: lo sustituye el aviso del resultado
+}
+
 async function createEntry() {
   if (state.saving) return;
   const text = state.draft.trim();
@@ -185,7 +196,7 @@ async function createEntry() {
   if (state.section === "diario") fd.append("date", state.date);
   for (const f of state.pendingFiles) fd.append("files", f, f.name);
 
-  state.saving = true;
+  setSaving(true);
   try {
     await api("/", { method: "POST", body: fd });
     state.draft = "";
@@ -195,7 +206,7 @@ async function createEntry() {
   } catch (err) {
     toast(err.message, true);
   } finally {
-    state.saving = false;
+    setSaving(false);
   }
 }
 
@@ -231,7 +242,7 @@ async function savePhotos(id) {
   const fd = new FormData();
   for (const f of state.photosToAdd) fd.append("files", f, f.name);
   for (const k of state.photosToRemove) fd.append("remove_keys", k);
-  state.saving = true;
+  setSaving(true);
   try {
     await api(`/${id}/attachments`, { method: "PATCH", body: fd });
     state.editingId = null;
@@ -240,7 +251,7 @@ async function savePhotos(id) {
   } catch (err) {
     toast(err.message, true);
   } finally {
-    state.saving = false;
+    setSaving(false);
   }
 }
 
