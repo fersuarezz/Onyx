@@ -93,6 +93,13 @@ temp/
 *.bak
 *.orig
 *.rej
+tools/agent/repo/
+
+# --- Agente (tools/agent) ---
+# Generados en cada ejecución (repo/, out/, .env y *.log ya están cubiertos arriba)
+tools/agent/memory.md
+tools/agent/agent
+tools/agent/agent.lock
 
 # --- Editores e IDEs ---
 .vscode/*

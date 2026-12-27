@@ -8,17 +8,16 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"onyx/domain"
-	"onyx/service/diary"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
 type DiaryHandler struct {
-	service *diary.Service
+	service DiaryService
 }
 
-func NewDiaryHandler(svc *diary.Service) *DiaryHandler {
+func NewDiaryHandler(svc DiaryService) *DiaryHandler {
 	return &DiaryHandler{service: svc}
 }
 
