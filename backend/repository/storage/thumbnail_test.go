@@ -138,3 +138,25 @@ func TestThumbnail(t *testing.T) {
 		assert.ErrorIs(t, err, errSeek)
 	})
 }
+
+func TestThumbnailAppliesExifOrientation(t *testing.T) {
+	t.Parallel()
+	// Negra, con el cuarto superior izquierdo en rojo
+	img := image.NewRGBA(image.Rect(0, 0, 640, 480))
+	draw.Draw(img, image.Rect(0, 0, 320, 240), image.NewUniform(red), image.Point{}, draw.Src)
+	var src bytes.Buffer
+	require.NoError(t, jpeg.Encode(&src, img, nil))
+
+	for tiff, want := range map[string]image.Point{ // Dónde debe acabar el centro del cuarto rojo
+		"MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06": image.Pt(180, 80),
+		"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x03\x00": image.Pt(240, 180),
+		"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x08\x00": image.Pt(60, 240),
+	} {
+		exif := "\xff\xe1\x00\x22Exif\x00\x00" + tiff + "\x00\x00\x00\x00\x00\x00"
+		th, err := Thumbnail(bytes.NewReader([]byte(src.String()[:2] + exif + src.String()[2:])))
+		require.NoError(t, err)
+		got, err := jpeg.Decode(th)
+		require.NoError(t, err)
+		assert.InDelta(t, red.R, color.RGBAModel.Convert(got.At(want.X, want.Y)).(color.RGBA).R, 10, "%q", tiff)
+	}
+}
