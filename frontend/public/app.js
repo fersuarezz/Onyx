@@ -32,6 +32,7 @@ const state = {
   pendingFiles: [],
   editingId: null,
   editingMode: "text", // "text" | "photos"
+  editText: null, // texto a medio editar, para no perderlo al repintar; null = sin cambios
   photosToAdd: [],
   photosToRemove: [],
   busy: false,
@@ -308,7 +309,7 @@ function entryHTML(e, opts) {
   const head = showDate ? `<div class="entry-date">${esc(fmtLong(e.date))}</div>` : "";
 
   const body = editingText
-    ? `<textarea data-edit="${e.id}">${esc(e.text)}</textarea>`
+    ? `<textarea data-edit="${e.id}">${esc(state.editText ?? e.text)}</textarea>`
     : `<div class="entry-text">${esc(e.text)}</div>`;
 
   const photo = (k) => {
@@ -542,7 +543,6 @@ document.addEventListener("click", async (ev) => {
   const tab = ev.target.closest(".tab");
   if (tab) {
     state.tab = tab.dataset.tab;
-    state.editingId = null;
     if (state.tab === "hoy") await refresh();
     else render();
     return;
@@ -610,9 +610,14 @@ document.addEventListener("click", async (ev) => {
     return;
   }
 
+  // Solo se edita una entrada a la vez: empezar otra descarta la que estuviera a medias.
+  if ((act === "edit" || act === "edit-photos") && state.editingId !== null && state.editText !== null
+      && !confirm("Tienes otra entrada a medio editar. ¿Descartar esos cambios?")) return;
+
   if (act === "edit") {
     state.editingId = Number(btn.dataset.id);
     state.editingMode = "text";
+    state.editText = null;
     renderList();
     return;
   }
@@ -620,6 +625,7 @@ document.addEventListener("click", async (ev) => {
   if (act === "edit-photos") {
     state.editingId = Number(btn.dataset.id);
     state.editingMode = "photos";
+    state.editText = null;
     state.photosToAdd = [];
     state.photosToRemove = [];
     renderList();
@@ -687,6 +693,11 @@ document.addEventListener("input", (ev) => {
     return;
   }
 
+  if (ev.target.dataset.edit) {
+    state.editText = ev.target.value;
+    return;
+  }
+
   if (ev.target.id === "search-input") {
     state.query = ev.target.value;
     clearTimeout(searchTimer);
@@ -740,7 +751,6 @@ document.getElementById("view").addEventListener("touchend", async (ev) => {
   if (target > todayISO()) return;
 
   state.date = target;
-  state.editingId = null;
   await refresh();
 });
 
@@ -756,8 +766,9 @@ async function syncToday() {
 
   // Con algo a medias en el diario no se cambia de día: solo se corrige el chip,
   // que deja de decir "Hoy" y muestra la fecha con la que se va a guardar.
+  // Una edición a medias solo cuenta si su entrada es de las que se ven en este día.
   const writing = state.section === "diario"
-    && (state.draft.trim() || state.pendingFiles.length || state.editingId !== null);
+    && (state.draft.trim() || state.pendingFiles.length || findEntry(state.editingId));
   if (wasToday && !writing) {
     state.date = today;
     if (state.section === "diario" && state.tab === "hoy") return refresh();
