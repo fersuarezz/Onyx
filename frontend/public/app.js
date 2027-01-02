@@ -35,6 +35,7 @@ const state = {
   photosToAdd: [],
   photosToRemove: [],
   busy: false,
+  loadFailed: false, // la última carga falló: entries o notes pueden ser de otro día o estar sin cargar
   saving: false, // evita envíos duplicados por doble toque
 };
 
@@ -103,9 +104,14 @@ function fullURL(key) { return `${API}/attachments/${encodeURIComponent(key)}/fu
 
 // ------------------------------------------------------------------- carga
 
+let refreshSeq = 0; // identifica la carga más reciente, para descartar las respuestas que lleguen tarde
+
 async function loadDay() {
+  const seq = refreshSeq;
+  state.prevDayEmpty = null;
   const qs = new URLSearchParams({ date: state.date, ignore_year: String(state.ignoreYear) });
   const data = await api(`/?${qs}`);
+  if (seq !== refreshSeq) return;
   state.entries = data.entries || [];
   await checkPrevDay();
 }
@@ -113,14 +119,14 @@ async function loadDay() {
 // Solo interesa cuando la entrada que vas a escribir sería la primera del día.
 // Es información secundaria: si la petición falla, no se avisa de nada.
 async function checkPrevDay() {
-  state.prevDayEmpty = null;
   // Con "Otros años" activo, entries trae también las de otros años: solo cuentan las de este día.
   if (state.entries.some((e) => e.date === state.date)) return;
 
+  const seq = refreshSeq;
   const qs = new URLSearchParams({ date: prevISO(state.date), ignore_year: "false" });
   try {
     const data = await api(`/?${qs}`);
-    state.prevDayEmpty = (data.entries || []).length === 0;
+    if (seq === refreshSeq) state.prevDayEmpty = (data.entries || []).length === 0;
   } catch (_) { /* sin aviso */ }
 }
 
@@ -186,15 +192,19 @@ async function runSearch(append) {
 }
 
 async function refresh() {
+  const seq = ++refreshSeq;
   state.busy = true;
+  let error = null;
   try {
     if (state.section === "notas") await loadNotes();
     else if (state.tab === "hoy") await loadDay();
   } catch (err) {
-    toast(err.message, true);
-  } finally {
-    state.busy = false;
+    error = err;
   }
+  if (seq !== refreshSeq) return; // hay una carga más reciente: repintará ella
+  state.busy = false;
+  state.loadFailed = error !== null;
+  if (error) toast(error.message, true);
   render();
 }
 
@@ -374,6 +384,10 @@ function noticeHTML() {
 }
 
 function listHTML(entries, opts) {
+  if (state.loadFailed) {
+    return `<div class="empty">No se ha podido cargar la lista.</div>
+      <button class="more" data-act="retry">Reintentar</button>`;
+  }
   if (!entries.length) {
     return `<div class="empty">${esc(opts.emptyText)}</div>`;
   }
@@ -462,7 +476,7 @@ function renderView() {
       <div class="pad">
         <div class="section-label">TODAS LAS NOTAS</div>
         <div id="list">${listHTML(state.notes, { emptyText: "Todavía no hay notas sueltas." })}</div>
-        <button class="more" data-act="more-notes" ${state.notesHasMore ? "" : "hidden"}>Cargar más</button>
+        <button class="more" data-act="more-notes" ${state.notesHasMore && !state.loadFailed ? "" : "hidden"}>Cargar más</button>
       </div>`;
     return;
   }
@@ -659,6 +673,8 @@ document.addEventListener("click", async (ev) => {
   }
 
   if (act === "del") return deleteEntry(Number(btn.dataset.id));
+
+  if (act === "retry") { btn.disabled = true; btn.textContent = "Cargando…"; return refresh(); }
 
   if (act === "more-results") return runSearch(true);
 
