@@ -28,6 +28,7 @@ const state = {
   resultsOffset: 0,
   resultsHasMore: false,
 
+  drafts: {}, // borrador guardado de cada sección mientras se está en la otra
   draft: "",
   pendingFiles: [],
   editingId: null,
@@ -214,6 +215,18 @@ function setSaving(saving) {
   document.activeElement?.blur(); // cierra el teclado aunque el navegador no lo haga con inert
   toast("Guardando…");
   clearTimeout(toastTimer); // no se oculta solo: lo sustituye el aviso del resultado
+}
+
+// Cada sección tiene su propio borrador: se guarda al salir y se recupera al volver.
+function switchSection(section) {
+  if (section === state.section) return;
+  state.drafts[state.section] = { text: state.draft, files: state.pendingFiles, date: state.date };
+  const saved = state.drafts[section] || { text: "", files: [] };
+  state.section = section;
+  state.draft = saved.text;
+  state.pendingFiles = saved.files;
+  // Estando en Notas, syncToday puede haber cambiado de día: el borrador sigue siendo del suyo.
+  if (section === "diario" && (saved.text.trim() || saved.files.length)) state.date = saved.date;
 }
 
 async function createEntry() {
@@ -531,10 +544,8 @@ let searchTimer = null;
 document.addEventListener("click", async (ev) => {
   const nav = ev.target.closest(".nav-btn");
   if (nav) {
-    state.section = nav.dataset.section;
+    switchSection(nav.dataset.section);
     state.editingId = null;
-    state.draft = "";
-    state.pendingFiles = [];
     await refresh();
     return;
   }
@@ -672,7 +683,7 @@ document.addEventListener("click", async (ev) => {
       state.date = date;
       await refresh();
     } else {
-      state.section = "notas";
+      switchSection("notas");
       await refresh();
     }
     return;
