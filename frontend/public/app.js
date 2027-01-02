@@ -696,7 +696,8 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("change", async (ev) => {
   if (ev.target.id === "file-input") {
-    state.pendingFiles = Array.from(ev.target.files || []);
+    // Se suman a las ya elegidas: con la cámara llegan de una en una.
+    state.pendingFiles = state.pendingFiles.concat(Array.from(ev.target.files || []));
     renderView();
     return;
   }
